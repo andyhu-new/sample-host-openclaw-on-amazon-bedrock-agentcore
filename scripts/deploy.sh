@@ -50,6 +50,16 @@ activate_venv() {
   fi
 }
 
+# --- Phase 0: CDK bootstrap ---
+phase0_bootstrap() {
+  echo "=== Phase 0: CDK bootstrap ==="
+  cd "$PROJECT_DIR"
+  activate_venv
+  cdk bootstrap "aws://$ACCOUNT/$REGION"
+  echo "  Phase 0 complete."
+  echo ""
+}
+
 # --- Phase 1: CDK foundation stacks ---
 phase1_cdk() {
   echo "=== Phase 1: CDK foundation stacks ==="
@@ -133,6 +143,7 @@ read_cdk_outputs() {
 # --- Phase 2: Starter Toolkit deploy ---
 phase2_toolkit() {
   echo "=== Phase 2: Starter Toolkit deploy ==="
+  rm -f "$PROJECT_DIR/.bedrock_agentcore.yaml"
   cd "$PROJECT_DIR"
 
   read_cdk_outputs
@@ -141,7 +152,7 @@ phase2_toolkit() {
   echo "--- Configuring agent ---"
   "$AGENTCORE_CLI" configure \
     --name openclaw_agent \
-    --entrypoint bridge/ \
+    --entrypoint bridge/Dockerfile \
     --execution-role "$EXECUTION_ROLE_ARN" \
     --region "$REGION" \
     --vpc \
@@ -151,6 +162,16 @@ phase2_toolkit() {
     --max-lifetime "$SESSION_MAX" \
     --deployment-type container \
     --non-interactive
+
+  python3 -c "
+import yaml
+with open('$PROJECT_DIR/.bedrock_agentcore.yaml') as f:
+    cfg = yaml.safe_load(f)
+cfg['agents']['openclaw_agent']['source_path'] = '$PROJECT_DIR/bridge'
+with open('$PROJECT_DIR/.bedrock_agentcore.yaml', 'w') as f:
+    yaml.dump(cfg, f)"
+  
+  echo "-- Patched yaml file"
 
   # Deploy with environment variables
   echo "--- Deploying runtime ---"
@@ -173,68 +194,77 @@ phase2_toolkit() {
     --env "EVENTBRIDGE_ROLE_ARN=arn:aws:iam::${ACCOUNT}:role/openclaw-cron-scheduler-role-${REGION}" \
     --env "IDENTITY_TABLE_NAME=openclaw-identity" \
     --env "CRON_LEAD_TIME_MINUTES=$CRON_LEAD_TIME" \
-    --env "SUBAGENT_BEDROCK_MODEL_ID=$SUBAGENT_MODEL_ID"
+    --env "SUBAGENT_BEDROCK_MODEL_ID=$SUBAGENT_MODEL_ID" \
+    --env "BROWSER_IDENTIFIER=aws.browser.v1"
 
   # Read runtime ID and endpoint ID from toolkit
   echo "--- Reading runtime info ---"
   TOOLKIT_STATUS=$("$AGENTCORE_CLI" status --agent openclaw_agent --verbose 2>&1 || true)
 
-  # Extract runtime_id from status output
-  RUNTIME_ID=$(echo "$TOOLKIT_STATUS" | python3 -c "
+  # Extract both runtime_id and endpoint_id from status JSON in one pass
+  # Strip non-JSON prefix lines (warnings/progress text) before parsing
+  PARSE_RESULT=$(echo "$TOOLKIT_STATUS" | python3 -c "
 import sys, json
-try:
-    data = json.load(sys.stdin)
-    print(data.get('agent_id', data.get('runtime_id', '')))
-except:
-    import re
-    text = sys.stdin.read() if not 'data' in dir() else ''
-    m = re.search(r'agent_id[\":\s]+([a-zA-Z0-9]+)', text)
-    print(m.group(1) if m else '')
-" 2>/dev/null || echo "")
+text = sys.stdin.read()
+idx = text.find('{')
+runtime_id = ''
+endpoint_id = ''
+if idx >= 0:
+    try:
+        data = json.loads(text[idx:], strict=False)
+        runtime_id = (data.get('config') or {}).get('agent_id', '') or \
+                     (data.get('agent') or {}).get('agentRuntimeId', '')
+        ep = data.get('endpoint') or {}
+        endpoint_id = ep.get('id', '') or ep.get('name', '')
+        print(f'[debug-py] endpoint block keys: {list(ep.keys())}', file=sys.stderr)
+    except Exception as e:
+        print(f'[debug-py] parse error: {e}', file=sys.stderr)
+print(runtime_id)
+print(endpoint_id)
+" 2>&1)
+  echo "  [debug] parse result: $PARSE_RESULT"
+  RUNTIME_ID=$(echo "$PARSE_RESULT" | grep -v '^\[debug' | sed -n '1p')
+  ENDPOINT_ID=$(echo "$PARSE_RESULT" | grep -v '^\[debug' | sed -n '2p')
 
-  # Fallback: read from .bedrock_agentcore.yaml
+  # Fallback for runtime_id: read from .bedrock_agentcore.yaml
   if [ -z "$RUNTIME_ID" ]; then
     RUNTIME_ID=$(python3 -c "
 import yaml
 with open('$PROJECT_DIR/.bedrock_agentcore.yaml') as f:
     cfg = yaml.safe_load(f)
 agent = cfg.get('agents', {}).get('openclaw_agent', {})
-ba = agent.get('bedrock_agentcore', {})
-print(ba.get('agent_id', ''))
+print(agent.get('bedrock_agentcore', {}).get('agent_id', ''))
 " 2>/dev/null || echo "")
   fi
 
+  echo "  [debug] RUNTIME_ID='$RUNTIME_ID' ENDPOINT_ID='$ENDPOINT_ID'"
+
   if [ -z "$RUNTIME_ID" ]; then
-    echo "WARNING: Could not extract runtime_id from toolkit. You may need to set it manually in cdk.json."
+    echo "WARNING: Could not extract runtime_id. Set it manually in cdk.json."
   else
     echo "  Runtime ID: $RUNTIME_ID"
   fi
-
-  # Get endpoint ID
-  ENDPOINT_ID=""
-  if [ -n "$RUNTIME_ID" ]; then
-    ENDPOINT_ID=$(aws bedrock-agentcore list-runtime-endpoints \
-      --agent-runtime-id "$RUNTIME_ID" \
-      --region "$REGION" \
-      --query 'runtimeEndpoints[0].runtimeEndpointId' \
-      --output text 2>/dev/null || echo "")
+  if [ -n "$ENDPOINT_ID" ]; then
     echo "  Endpoint ID: $ENDPOINT_ID"
   fi
 
   # Update cdk.json with runtime info
   if [ -n "$RUNTIME_ID" ] && [ -n "$ENDPOINT_ID" ]; then
     echo "--- Updating cdk.json with runtime info ---"
-    python3 -c "
-import json
+    RUNTIME_ID="$RUNTIME_ID" ENDPOINT_ID="$ENDPOINT_ID" python3 -c "
+import json, os
 with open('$PROJECT_DIR/cdk.json') as f:
     cfg = json.load(f)
-cfg['context']['runtime_id'] = '$RUNTIME_ID'
-cfg['context']['runtime_endpoint_id'] = '$ENDPOINT_ID'
+cfg['context']['runtime_id'] = os.environ['RUNTIME_ID']
+cfg['context']['runtime_endpoint_id'] = os.environ['ENDPOINT_ID']
 with open('$PROJECT_DIR/cdk.json', 'w') as f:
     json.dump(cfg, f, indent=2)
     f.write('\n')
 "
-    echo "  cdk.json updated."
+    echo "  cdk.json updated: runtime_id=$RUNTIME_ID endpoint_id=$ENDPOINT_ID"
+  else
+    echo "WARNING: cdk.json NOT updated — RUNTIME_ID='$RUNTIME_ID' ENDPOINT_ID='$ENDPOINT_ID'"
+    echo "         Phase 3 will fail. Set runtime_id and runtime_endpoint_id manually in cdk.json."
   fi
 
   echo "  Phase 2 complete."
@@ -279,6 +309,7 @@ case "$MODE" in
     phase3_cdk
     ;;
   *)
+    phase0_bootstrap
     phase1_cdk
     phase2_toolkit
     phase3_cdk

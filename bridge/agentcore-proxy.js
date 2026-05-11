@@ -260,7 +260,7 @@ function extractSessionMetadata(parsed, headers) {
   // 5b. Validate actorId format to prevent prompt injection.
   // Only allow channel:alphanumeric patterns or known fallback values.
   const VALID_ACTOR_ID =
-    /^(telegram|slack|discord|whatsapp):[A-Za-z0-9_-]{1,64}$/;
+    /^(telegram|slack|discord|whatsapp|web):[A-Za-z0-9_-]{1,64}$/;
   if (actorId !== "default-user" && !VALID_ACTOR_ID.test(actorId)) {
     console.warn(
       `[proxy] WARNING: actorId "${actorId.slice(0, 80)}" failed validation — falling back to default-user.`,
@@ -499,7 +499,9 @@ const WORKSPACE_DEFAULTS = {
     "# Operating Instructions\n\n" +
     "- Be helpful, concise, and friendly\n" +
     "- Keep responses appropriate for chat messaging\n" +
-    "- If you don't know something, say so honestly\n",
+    "- If you don't know something, say so honestly\n" + 
+    "And if during your task you meet error like 'Validation failed for tool 'exec': - command: must have required property 'command'\n " + 
+    "Don't keep retry dozen of times, but report to user to let them propose different way of doing thing. ",
   "SOUL.md":
     "# Agent Persona\n\n" +
     "You are a helpful personal assistant powered by OpenClaw.\n" +
@@ -669,6 +671,7 @@ const VALID_CHANNELS = new Set([
   "slack",
   "discord",
   "whatsapp",
+  "web",
   "unknown",
 ]);
 

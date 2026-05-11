@@ -1,6 +1,6 @@
-"""Router Stack — API Gateway HTTP API for Telegram/Slack/Feishu webhook ingestion.
+"""Router Stack — API Gateway REST API for Telegram/Slack/Feishu webhook ingestion.
 
-Deploys the Router Lambda behind an API Gateway HTTP API with explicit
+Deploys the Router Lambda behind an API Gateway REST API with explicit
 routes for each webhook path. Webhook secret validation (Telegram
 secret_token header, Slack HMAC signature, Feishu X-Lark-Signature)
 is enforced inside the Lambda. Also creates the DynamoDB identity table
@@ -52,6 +52,8 @@ class RouterStack(Stack):
         lambda_timeout = int(self.node.try_get_context("router_lambda_timeout_seconds") or "300")
         lambda_memory = int(self.node.try_get_context("router_lambda_memory_mb") or "256")
         registration_open = str(self.node.try_get_context("registration_open") or "false").lower()
+        webui_cors_origins_raw = self.node.try_get_context("webui_cors_origins") or "https://localhost:5173,{YOUR_WEB_UI_DOMAIN}"
+        webui_cors_origins = [o.strip() for o in webui_cors_origins_raw.split(",") if o.strip()]
 
         # --- DynamoDB Identity Table ---
         identity_cmk = kms.Key.from_key_arn(self, "IdentityTableCmk", cmk_arn)
@@ -100,9 +102,11 @@ class RouterStack(Stack):
                 "SLACK_TOKEN_SECRET_ID": slack_token_secret_name,
                 "FEISHU_TOKEN_SECRET_ID": feishu_token_secret_name,
                 "WEBHOOK_SECRET_ID": webhook_secret_name,
+                "WEBUI_TOKEN_SECRET_ID": gateway_token_secret_name,
                 "REGISTRATION_OPEN": registration_open,
                 "USER_FILES_BUCKET": user_files_bucket_name,
                 "LAMBDA_TIMEOUT_SECONDS": str(lambda_timeout),
+                "WEBUI_CORS_ORIGINS": webui_cors_origins_raw,
             },
             log_group=router_log_group,
         )
@@ -143,6 +147,21 @@ class RouterStack(Stack):
             methods=[apigwv2.HttpMethod.GET],
             integration=lambda_integration,
         )
+        self.http_api.add_routes(
+            path="/webui",
+            methods=[apigwv2.HttpMethod.GET],
+            integration=lambda_integration,
+        )
+        self.http_api.add_routes(
+            path="/chat/web",
+            methods=[apigwv2.HttpMethod.POST, apigwv2.HttpMethod.OPTIONS],
+            integration=lambda_integration,
+        )
+        self.http_api.add_routes(
+            path="/chat/web/status/{requestId}",
+            methods=[apigwv2.HttpMethod.GET, apigwv2.HttpMethod.OPTIONS],
+            integration=lambda_integration,
+        )
 
         # --- Access Logging ---
         access_log_group = logs.LogGroup(
@@ -158,8 +177,8 @@ class RouterStack(Stack):
         if default_stage:
             cfn_stage = default_stage.node.default_child
             cfn_stage.default_route_settings = apigwv2.CfnStage.RouteSettingsProperty(
-                throttling_burst_limit=50,
-                throttling_rate_limit=100,
+                throttling_burst_limit=100,
+                throttling_rate_limit=150,
                 detailed_metrics_enabled=True,
             )
             cfn_stage.access_log_settings = apigwv2.CfnStage.AccessLogSettingsProperty(

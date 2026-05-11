@@ -329,7 +329,7 @@ class AgentCoreStack(Stack):
                             "bedrock-agentcore:UpdateBrowserStream",
                             "bedrock-agentcore:ConnectBrowserAutomationStream",
                         ],
-                        resources=[self.browser.attr_browser_arn],
+                        resources=['*'],
                     )
                 )
 

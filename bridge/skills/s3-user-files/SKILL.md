@@ -59,6 +59,18 @@ node {baseDir}/delete.js <user_id> <filename>
 - `user_id` (required): The user's unique identifier
 - `filename` (required): The file name to delete
 
+### presign_user_file
+
+Generate a presigned S3 URL for a file, allowing temporary direct access without AWS credentials.
+
+```bash
+node {baseDir}/presign.js <user_id> <s3_key_or_filename> [expires_seconds]
+```
+
+- `user_id` (required): The user's unique identifier
+- `s3_key_or_filename` (required): Either a simple filename (e.g. `notes.txt`) or a full S3 key starting with `{user_id}/` (e.g. `telegram_123/.openclaw/data/file.csv`)
+- `expires_seconds` (optional): URL expiry in seconds (default: 3600, max: 604800)
+
 ## From Agent Chat
 
 - "Save my preferences" -> write_user_file with the user's preferences
@@ -66,6 +78,7 @@ node {baseDir}/delete.js <user_id> <filename>
 - "What's your name?" -> read_user_file IDENTITY.md for this user
 - "Forget everything about me" -> delete_user_file on each stored file
 - "What files do you have for me?" -> list_user_files
+- "Give me a download link for my file" -> presign_user_file to get a temporary URL
 
 ## Security Notes
 

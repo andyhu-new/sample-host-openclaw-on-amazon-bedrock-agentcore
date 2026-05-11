@@ -376,8 +376,8 @@ aws dynamodb query --table-name openclaw-identity --region us-west-2 \
 
 # 2. Stop the session via data plane API
 aws bedrock-agentcore stop-runtime-session \
-  --agent-runtime-arn "arn:aws:bedrock-agentcore:us-west-2:<ACCOUNT_ID>:runtime/<RUNTIME_ID>" \
-  --runtime-session-id "<sessionId>" \
+  --agent-runtime-arn "arn:aws:bedrock-agentcore:us-west-2:851077361446:runtime/openclaw_agent-Rf2MhyDGrH" \
+  --runtime-session-id "ses_user_4acdc63693ab4f25_ab91c424ef64" \
   --region us-west-2
 ```
 

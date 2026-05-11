@@ -233,6 +233,8 @@ function writeCredentialFiles(creds, dir) {
     "[default]",
     `credential_process = /bin/cat "${credsPath}"`,
     `region = ${process.env.AWS_REGION || "us-west-2"}`,
+    "s3 =",
+    "    signature_version = s3v4",
     "",
   ].join("\n");
 

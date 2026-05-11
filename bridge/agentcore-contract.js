@@ -70,7 +70,7 @@ let currentBrowserEndpoint = null;
 const SCOPED_CREDS_DIR = "/tmp/scoped-creds";
 const IDENTITY_FILE = "/tmp/current-identity.json";
 const BROWSER_SESSION_FILE = "/tmp/agentcore-browser-session.json";
-const BROWSER_SESSION_TIMEOUT_SECONDS = 3600;
+const BROWSER_SESSION_TIMEOUT_SECONDS = 7200;
 const BUILD_VERSION = "v35"; // Bump in cdk.json to force container redeploy
 
 // OpenClaw process diagnostics (last N lines of stdout/stderr)
@@ -373,20 +373,25 @@ function writeOpenClawConfig() {
     JSON.stringify(config, null, 2),
   );
   console.log("[contract] OpenClaw headless config written");
+}
 
-  // Write AGENTS.md — OpenClaw loads this as workspace bootstrap instructions.
-  // Always overwrite to ensure instructions match the current container version
-  // (workspace restore from S3 may carry stale AGENTS.md without new features like browser).
+/**
+ * Write AGENTS.md — OpenClaw loads this as workspace bootstrap instructions.
+ * Must be called AFTER workspace restore so it overwrites any stale S3 version.
+ */
+function writeAgentsMd() {
+  const fs = require("fs");
+  const homeDir = process.env.HOME || "/root";
   const agentsMdPath = `${homeDir}/.openclaw/AGENTS.md`;
-  {
-    fs.writeFileSync(
+  fs.writeFileSync(
       agentsMdPath,
       [
         "# Agent Instructions",
         "",
         "You are a helpful AI assistant running in a per-user container on AWS.",
         "You have built-in web tools, file storage, scheduling, and many community skills.",
-        "",
+        "And if during your task you meet error like 'Validation failed for tool 'exec': - command: must have required property 'command', " + 
+        "Don't keep retry dozen of times, but report to user to let them propose different way of doing thing. ", 
         "## Built-in Web Tools",
         "",
         "You have built-in **web_search** and **web_fetch** tools:",
@@ -394,18 +399,6 @@ function writeOpenClawConfig() {
         "- **web_fetch**: Fetch and read web page content as markdown",
         "",
         "Use these for real-time information, news, research, and reading web pages.",
-        "",
-        "## Scheduling & Cron Jobs",
-        "",
-        "You have the **eventbridge-cron** skill for scheduling tasks. When users ask to:",
-        "- Set up reminders, alarms, or scheduled messages",
-        "- Create recurring tasks or cron jobs",
-        "- Schedule daily, weekly, or periodic actions",
-        "",
-        "**Read the eventbridge-cron SKILL.md and use it.** Do NOT say cron is disabled.",
-        "The built-in cron is replaced by Amazon EventBridge Scheduler (more reliable, persists across sessions).",
-        "",
-        "Always ask the user for their **timezone** if you don't know it (e.g., Asia/Shanghai, America/New_York).",
         "",
         "## File Storage",
         "",
@@ -419,17 +412,6 @@ function writeOpenClawConfig() {
         "- **telegram-compose**: Rich HTML formatting for Telegram messages",
         "- **transcript**: YouTube video transcript extraction",
         "- **task-decomposer**: Break complex requests into manageable subtasks (uses sub-agents)",
-        "",
-        "### Installing More Skills",
-        "",
-        "You have the **clawhub-manage** skill to install/uninstall additional community skills from the ClawHub marketplace.",
-        "When a user asks to install or add a skill, use this skill — do NOT say it's not possible or that exec is blocked.",
-        "**Use Bash to run the skill scripts** (Bash is available, only exec is denied):",
-        "- Install: `node /skills/clawhub-manage/install.js <skill-name>`",
-        "- Uninstall: `node /skills/clawhub-manage/uninstall.js <skill-name>`",
-        "- List: `node /skills/clawhub-manage/list.js`",
-        "",
-        "After install/uninstall, the skill will be available on the next session start (after idle timeout or new conversation).",
         "",
         "## API Key Storage",
         "",
@@ -501,8 +483,7 @@ function writeOpenClawConfig() {
         "",
       ].join("\n"),
     );
-    console.log("[contract] AGENTS.md written");
-  }
+  console.log("[contract] AGENTS.md written");
 }
 
 /**
@@ -824,9 +805,11 @@ async function init(userId, actorId, channel) {
     });
 
     // Restore workspace from S3 (non-blocking, needed for OpenClaw)
-    workspaceSync.restoreWorkspace(namespace).catch((err) => {
-      console.warn(`[contract] Workspace restore failed: ${err.message}`);
-    });
+    workspaceSync.restoreWorkspace(namespace)
+      .then(() => writeAgentsMd())
+      .catch((err) => {
+        console.warn(`[contract] Workspace restore/seed failed: ${err.message}`);
+      });
 
     // 2. Wait only for proxy readiness (~5s)
     proxyReady = await waitForPort(PROXY_PORT, "Proxy", 30000, 1000);

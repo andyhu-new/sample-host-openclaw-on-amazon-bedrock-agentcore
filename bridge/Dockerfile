@@ -9,10 +9,10 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Install AWS CLI (for Secrets Manager in entrypoint)
-RUN pip3 install --no-cache-dir --break-system-packages awscli
+RUN pip3 install --no-cache-dir --break-system-packages awscli pandas matplotlib seaborn
 
 # Install OpenClaw and ClawHub CLI globally
-RUN npm install -g openclaw@latest clawhub@latest
+RUN npm install -g openclaw@2026.3.13 clawhub@latest
 
 # Install ClawHub community skills (5 high-value marketplace skills)
 # Removed duckduckgo-search (redundant — lightweight agent has built-in web_search),
